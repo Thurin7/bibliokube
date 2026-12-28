@@ -1,0 +1,19 @@
+# Secrets
+.env
+.env.*
+!.env.example
+secret.yaml
+
+# Python
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Node.js
+node_modules/
+dist/
+
+# Éditeurs
+.idea/
+.vscode/
+.DS_Store
