@@ -1,0 +1,102 @@
+# Listes de lecture.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reading
+  namespace: bibliokube
+spec:
+  replicas: 2 # si un pod tombe, l'autre prend le relais
+  selector:
+    matchLabels:
+      app: reading
+  # Mise à jour sans interruption : un nouveau pod doit être prêt avant qu'un
+  # ancien soit arrêté.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: reading
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      # Attend que PostgreSQL réponde avant de lancer le service.
+      initContainers:
+        - name: attendre-postgres
+          image: postgres:17-alpine
+          command: [sh, -c, "until pg_isready -h $DB_HOST -p $DB_PORT -U $DB_USER; do sleep 2; done"]
+          securityContext:
+            runAsUser: 70 # l'image démarre en root, interdit ici ; 70 = « postgres »
+            allowPrivilegeEscalation: false
+          envFrom:
+            - configMapRef:
+                name: bibliokube-config
+      containers:
+        - name: reading
+          image: ghcr.io/thurin7/bibliokube-reading:latest
+          imagePullPolicy: IfNotPresent # utilise l'image locale si elle existe
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: bibliokube-config
+          env:
+            - name: DB_NAME
+              value: reading
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: bibliokube-secrets
+                  key: DB_PASSWORD
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: bibliokube-secrets
+                  key: JWT_SECRET
+          # Prêt à recevoir du trafic ? Teste aussi la base. En cas d'échec, le pod
+          # est retiré du Service, sans être redémarré.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+            periodSeconds: 5
+          # Toujours vivant ? Après 3 échecs, Kubernetes redémarre le conteneur.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          # Avant l'arrêt, laisse le temps au Service de ne plus envoyer de
+          # requêtes à ce pod.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: reading # nom DNS utilisé par nginx : http://reading:8000
+  namespace: bibliokube
+spec:
+  type: ClusterIP
+  selector:
+    app: reading
+  ports:
+    - port: 8000

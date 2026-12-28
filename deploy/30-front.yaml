@@ -1,0 +1,79 @@
+# Interface et point d'entrée unique : nginx redirige /api/... vers les services.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: front
+  namespace: bibliokube
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: front
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: front
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: front
+          image: ghcr.io/thurin7/bibliokube-front:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # nginx écrit quelques fichiers temporaires alors que le reste du
+        # conteneur est en lecture seule.
+        - name: tmp
+          emptyDir: {}
+---
+# LoadBalancer : le seul Service visible de l'extérieur du cluster.
+# Docker Desktop le publie sur http://localhost:8090
+apiVersion: v1
+kind: Service
+metadata:
+  name: front
+  namespace: bibliokube
+spec:
+  type: LoadBalancer
+  selector:
+    app: front
+  ports:
+    - port: 8090
+      targetPort: 8080
