@@ -1,0 +1,5 @@
+# Regroupe toutes les ressources du projet, à l'écart du reste du cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bibliokube
