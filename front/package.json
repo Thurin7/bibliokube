@@ -1,0 +1,13 @@
+{
+  "name": "bibliokube-front",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/app.js src/style.css --bundle --minify --loader:.woff2=file --loader:.woff=file --outdir=dist && cp src/index.html src/favicon.svg dist/"
+  },
+  "devDependencies": {
+    "@fontsource/besley": "6.0.0",
+    "esbuild": "0.28.2"
+  }
+}

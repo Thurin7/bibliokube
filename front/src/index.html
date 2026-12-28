@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BiblioKube</title>
+    <link rel="icon" href="favicon.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <h1>BiblioKube</h1>
+      <p id="account"></p>
+    </header>
+
+    <main>
+      <!-- L'étagère : la liste de lecture, ou des classiques si on n'est pas connecté -->
+      <section id="shelves" aria-label="Étagère"></section>
+
+      <section>
+        <form id="search" role="search">
+          <label for="q">Quel livre cherches-tu ?</label>
+          <div class="field">
+            <input id="q" name="q" type="search" minlength="2" maxlength="100"
+                   placeholder="Titre ou auteur" required />
+            <button>Rechercher</button>
+          </div>
+        </form>
+        <p id="message" role="status"></p>
+        <h2 id="results-title"></h2>
+        <ul id="results"></ul>
+      </section>
+    </main>
+
+    <!-- Fiche d'un livre -->
+    <dialog id="book" aria-labelledby="book-title">
+      <h2 id="book-title"></h2>
+      <p id="book-details"></p>
+      <div id="book-actions" class="actions"></div>
+      <p class="error" role="alert"></p>
+      <form method="dialog"><button class="quiet">Fermer</button></form>
+    </dialog>
+
+    <!-- Connexion et création de compte -->
+    <dialog id="login" aria-labelledby="login-title">
+      <h2 id="login-title">Se connecter</h2>
+      <form id="login-form">
+        <label>Nom d'utilisateur
+          <input name="username" autocomplete="username" minlength="3" maxlength="30"
+                 pattern="[A-Za-z0-9]+" title="Lettres et chiffres uniquement" required />
+        </label>
+        <label>Mot de passe (8 caractères minimum)
+          <input name="password" type="password" autocomplete="current-password"
+                 minlength="8" maxlength="72" required />
+        </label>
+        <p class="error" role="alert"></p>
+        <div class="actions">
+          <button value="login">Se connecter</button>
+          <button value="register" class="quiet">Créer un compte</button>
+        </div>
+      </form>
+      <form method="dialog"><button class="quiet">Fermer</button></form>
+    </dialog>
+  </body>
+</html>
