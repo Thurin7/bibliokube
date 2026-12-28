@@ -1,0 +1,48 @@
+# Tests automatiques, à chaque push sur develop et à chaque pull request.
+name: CI
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop, main]
+  workflow_call: # permet à release.yml de relancer ces mêmes tests
+
+permissions:
+  contents: read
+
+jobs:
+  # Tests unitaires : un job en parallèle par service.
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [auth, catalog, reading]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest
+
+  # Construit les vraies images et teste l'application complète.
+  integration:
+    runs-on: ubuntu-latest
+    needs: tests
+    steps:
+      - uses: actions/checkout@v7
+      - name: Créer un .env avec des secrets jetables
+        run: |
+          echo "DB_PASSWORD=$(openssl rand -hex 32)" >> .env
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
+      - name: Lancer l'application
+        run: docker compose up --build --wait
+      - name: Tester de bout en bout
+        run: python3 scripts/smoke_test.py http://localhost:8080
+      - name: Afficher les journaux en cas d'échec
+        if: failure()
+        run: docker compose logs
