@@ -1,0 +1,5 @@
+fastapi==0.169.1
+uvicorn==0.58.0
+sqlmodel==0.0.53
+psycopg[binary]==3.3.11
+PyJWT==2.15.1
