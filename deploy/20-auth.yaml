@@ -1,0 +1,112 @@
+# Comptes et connexion.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  namespace: bibliokube
+spec:
+  replicas: 2 # si un pod tombe, l'autre prend le relais
+  selector:
+    matchLabels:
+      app: auth
+  # Mise à jour sans interruption : un nouveau pod doit être prêt avant qu'un
+  # ancien soit arrêté.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: auth
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      # Attend que PostgreSQL réponde avant de lancer le service.
+      initContainers:
+        - name: attendre-postgres
+          image: postgres:17-alpine
+          command: [sh, -c, "until pg_isready -h $DB_HOST -p $DB_PORT -U $DB_USER; do sleep 2; done"]
+          securityContext:
+            runAsUser: 70 # l'image démarre en root, interdit ici ; 70 = « postgres »
+            allowPrivilegeEscalation: false
+          envFrom:
+            - configMapRef:
+                name: bibliokube-config
+      containers:
+        - name: auth
+          image: ghcr.io/thurin7/bibliokube-auth:latest
+          imagePullPolicy: IfNotPresent # utilise l'image locale si elle existe
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: bibliokube-config
+          env:
+            - name: DB_NAME
+              value: auth
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: bibliokube-secrets
+                  key: DB_PASSWORD
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: bibliokube-secrets
+                  key: JWT_SECRET
+          # Démarré ? Laisse jusqu'à 150 s (30 essais, toutes les 5 s) à un PC lent.
+          # Les deux autres sondes ne commencent qu'après.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+          # Prêt à recevoir du trafic ? Teste aussi la base. En cas d'échec, le pod
+          # est retiré du Service, sans être redémarré.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+            periodSeconds: 5
+            timeoutSeconds: 5
+          # Toujours vivant ? Après 3 échecs, Kubernetes redémarre le conteneur.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            periodSeconds: 10
+            timeoutSeconds: 5 # 1 s par défaut : trop court si le PC est chargé
+          # Avant l'arrêt, laisse le temps au Service de ne plus envoyer de
+          # requêtes à ce pod.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth # nom DNS utilisé par nginx : http://auth:8000
+  namespace: bibliokube
+spec:
+  type: ClusterIP
+  selector:
+    app: auth
+  ports:
+    - port: 8000

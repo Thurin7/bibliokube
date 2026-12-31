@@ -1,0 +1,6 @@
+# On ignore tout, puis on n'autorise que le nécessaire : un fichier .env ajouté
+# par erreur ne peut pas finir dans l'image.
+*
+!app
+!requirements.txt
+**/__pycache__

@@ -1,0 +1,117 @@
+# Le disque : un dossier de la machine qui héberge le cluster. Convient à un
+# cluster d'un seul nœud ; chez un fournisseur cloud, ce serait un disque réseau.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: bibliokube-postgres
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain # garde les données si le PVC est supprimé
+  hostPath:
+    path: /var/lib/bibliokube-postgres
+    type: DirectoryOrCreate
+---
+# La demande de disque, faite par le pod PostgreSQL.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: bibliokube
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: "" # pas de disque créé automatiquement : on prend le PV ci-dessus
+  volumeName: bibliokube-postgres
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Donne à la base l'adresse stable « postgres ». ClusterIP : la base n'est
+# joignable que depuis l'intérieur du cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: bibliokube
+spec:
+  type: ClusterIP
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+---
+# StatefulSet plutôt que Deployment : lors d'une mise à jour, l'ancien pod est
+# arrêté avant de lancer le nouveau. Deux PostgreSQL sur le même disque
+# abîmeraient les données.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: bibliokube
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: bibliokube-config
+                  key: DB_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: bibliokube-secrets
+                  key: DB_PASSWORD
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+          # Laisse jusqu'à 5 minutes à la première initialisation : redémarrer
+          # PostgreSQL au milieu pourrait laisser une base incomplète.
+          startupProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, biblio]
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 60
+          # timeoutSeconds vaut 1 par défaut. Lancer pg_isready peut prendre plus
+          # longtemps sur un PC chargé : la base serait redémarrée sans raison.
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, biblio]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, biblio]
+            periodSeconds: 20
+            timeoutSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: postgres-data
+        - name: init
+          configMap:
+            name: postgres-init

@@ -1,0 +1,24 @@
+# Configuration non sensible. Les mots de passe sont dans le Secret
+# « bibliokube-secrets », créé à la main (voir README) et absent de Git.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bibliokube-config
+  namespace: bibliokube
+data:
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_USER: biblio
+  OPENLIBRARY_URL: https://openlibrary.org
+  USER_AGENT: BiblioKube (https://github.com/Thurin7/bibliokube)
+---
+# Même contenu que database/init.sql, utilisé par docker-compose.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: bibliokube
+data:
+  init.sql: |
+    CREATE DATABASE auth;
+    CREATE DATABASE reading;

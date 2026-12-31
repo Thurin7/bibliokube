@@ -1,0 +1,90 @@
+# Environnement de développement : « docker compose up --build » lance tout.
+# L'application est ensuite sur http://localhost:8080
+#
+# Les noms d'image sont les mêmes que dans deploy/ : les images construites ici
+# servent aussi au Kubernetes de Docker Desktop.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: biblio
+      # « :? » arrête tout avec un message clair si la variable manque.
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?copie .env.example en .env et remplis-le}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # -h 127.0.0.1 : pendant l'initialisation, PostgreSQL n'écoute que sur un
+      # socket local. Passer par le réseau évite de le croire prêt trop tôt.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "biblio"]
+      interval: 3s
+      retries: 20
+
+  auth:
+    build: services/auth
+    image: ghcr.io/thurin7/bibliokube-auth:latest
+    environment:
+      DB_HOST: postgres
+      DB_NAME: auth
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?copie .env.example en .env et remplis-le}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck: &healthcheck
+      # L'image n'a pas curl : on utilise Python, déjà présent.
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 5s
+      retries: 10
+    develop:
+      watch: # « docker compose watch » reconstruit le service à chaque modification
+        - path: services/auth
+          action: rebuild
+
+  catalog:
+    build: services/catalog
+    image: ghcr.io/thurin7/bibliokube-catalog:latest
+    healthcheck: *healthcheck
+    develop:
+      watch:
+        - path: services/catalog
+          action: rebuild
+
+  reading:
+    build: services/reading
+    image: ghcr.io/thurin7/bibliokube-reading:latest
+    environment:
+      DB_HOST: postgres
+      DB_NAME: reading
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck: *healthcheck
+    develop:
+      watch:
+        - path: services/reading
+          action: rebuild
+
+  front:
+    build: front
+    image: ghcr.io/thurin7/bibliokube-front:latest
+    ports:
+      - "8080:8080" # seul port ouvert sur la machine
+    depends_on: # nginx refuse de démarrer s'il ne trouve pas ces noms
+      auth: { condition: service_healthy }
+      catalog: { condition: service_healthy }
+      reading: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      retries: 10
+    develop:
+      watch:
+        - path: front/src
+          action: rebuild
+
+volumes:
+  postgres-data:

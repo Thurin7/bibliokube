@@ -1,0 +1,110 @@
+# Mise en production, déclenchée par un tag de version posé sur main :
+#   git tag v1.0.0 && git push origin v1.0.0
+# Étapes : tests -> build et push des images -> déploiement sur Kubernetes.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/thurin7
+
+jobs:
+  # Un tag peut être posé sur n'importe quel commit : on refuse hors de main.
+  check-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # tout l'historique, nécessaire à la comparaison
+      - name: Vérifier que le tag est sur main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+  tests:
+    needs: check-tag
+    uses: ./.github/workflows/ci.yml
+
+  # Construit chaque image et la publie dans GHCR, le registre de GitHub.
+  build-push:
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { name: auth, context: services/auth }
+          - { name: catalog, context: services/catalog }
+          - { name: reading, context: services/reading }
+          - { name: front, context: front }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }} # fourni par GitHub, rien à créer
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/bibliokube-${{ matrix.name }}:${{ github.ref_name }}
+            ${{ env.REGISTRY }}/bibliokube-${{ matrix.name }}:latest
+
+  deploy:
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+
+      # Cluster Kubernetes temporaire, créé dans la machine de GitHub, qui ne
+      # peut pas atteindre le Docker Desktop d'un PC. Avec un cluster permanent,
+      # seule cette étape change : on y configurerait l'accès à ce cluster.
+      - uses: helm/kind-action@v1
+
+      - name: Créer le namespace et les secrets
+        run: |
+          kubectl apply -f deploy/00-namespace.yaml
+          kubectl create secret generic bibliokube-secrets -n bibliokube \
+            --from-literal=DB_PASSWORD="$(openssl rand -hex 32)" \
+            --from-literal=JWT_SECRET="$(openssl rand -hex 32)"
+
+      - name: Autoriser le cluster à lire les images privées de GHCR
+        run: |
+          kubectl create secret docker-registry ghcr -n bibliokube \
+            --docker-server=ghcr.io \
+            --docker-username="${{ github.actor }}" \
+            --docker-password="${{ secrets.GITHUB_TOKEN }}"
+          kubectl patch serviceaccount default -n bibliokube \
+            -p '{"imagePullSecrets": [{"name": "ghcr"}]}'
+
+      - name: Déployer la version du tag
+        run: |
+          sed -i "s|\(bibliokube-[a-z]*\):latest|\1:$GITHUB_REF_NAME|" deploy/*.yaml
+          kubectl apply -f deploy/
+          kubectl rollout status statefulset/postgres -n bibliokube --timeout=180s
+          kubectl rollout status deployment -n bibliokube --timeout=180s
+
+      - name: Tester l'application déployée
+        run: |
+          kubectl port-forward -n bibliokube service/front 8090:8090 &
+          sleep 3
+          python3 scripts/smoke_test.py http://localhost:8090
+
+      - name: Afficher l'état du cluster en cas d'échec
+        if: failure()
+        run: |
+          kubectl get all -n bibliokube
+          kubectl describe pods -n bibliokube
+          kubectl logs -n bibliokube --all-containers --prefix -l 'app in (postgres, auth, catalog, reading, front)'
