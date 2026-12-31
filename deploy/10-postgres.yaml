@@ -81,15 +81,26 @@ spec:
               mountPath: /var/lib/postgresql/data
             - name: init
               mountPath: /docker-entrypoint-initdb.d
-          readinessProbe:
+          # Laisse jusqu'à 5 minutes à la première initialisation : redémarrer
+          # PostgreSQL au milieu pourrait laisser une base incomplète.
+          startupProbe:
             exec:
               command: [pg_isready, -h, 127.0.0.1, -U, biblio]
             periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 60
+          # timeoutSeconds vaut 1 par défaut. Lancer pg_isready peut prendre plus
+          # longtemps sur un PC chargé : la base serait redémarrée sans raison.
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, biblio]
+            periodSeconds: 10
+            timeoutSeconds: 10
           livenessProbe:
             exec:
               command: [pg_isready, -h, 127.0.0.1, -U, biblio]
-            initialDelaySeconds: 60 # laisse le temps à la première initialisation
-            periodSeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 10
           resources:
             requests:
               cpu: 100m
