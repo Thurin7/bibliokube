@@ -32,19 +32,29 @@ spec:
           envFrom:
             - configMapRef:
                 name: bibliokube-config
+          # Démarré ? Laisse jusqu'à 150 s (30 essais, toutes les 5 s) à un PC lent.
+          # Les deux autres sondes ne commencent qu'après.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
           # Prêt à recevoir du trafic ? En cas d'échec, le pod est retiré du Service.
           readinessProbe:
             httpGet:
               path: /healthz
               port: 8000
             periodSeconds: 5
+            timeoutSeconds: 5
           # Toujours vivant ? Après 3 échecs, Kubernetes redémarre le conteneur.
           livenessProbe:
             httpGet:
               path: /healthz
               port: 8000
-            initialDelaySeconds: 15
             periodSeconds: 10
+            timeoutSeconds: 5 # 1 s par défaut : trop court si le PC est chargé
           # Avant l'arrêt, laisse le temps au Service de ne plus envoyer de
           # requêtes à ce pod.
           lifecycle:

@@ -27,17 +27,27 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
+          # Démarré ? Laisse jusqu'à 150 s (30 essais, toutes les 5 s) à un PC lent.
+          # Les deux autres sondes ne commencent qu'après.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /healthz
               port: 8080
             periodSeconds: 5
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /healthz
               port: 8080
-            initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 5
           lifecycle:
             preStop:
               sleep:
